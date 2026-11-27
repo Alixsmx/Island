@@ -1,13 +1,10 @@
 name: Build APK
 on:
   push:
-    paths: ['*.zip', '*.tar.gz', '*.tgz', '*.tar.bz2', '.github/workflows/build.yml']
+    paths: ['*.zip', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: build
-  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,41 +12,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rozpakuj najnowsze archiwum i znajdź projekt
+      - name: Rozpakuj ZIP
         id: src
         run: |
           shopt -s nullglob
-          f=(*.zip *.tar.gz *.tgz *.tar.bz2)
+          f=(*.zip)
           Z=$(printf '%s\n' "${f[@]}" | sort -V | tail -1)
+          [ -z "$Z" ] && { echo "::error::Brak pliku .zip w głównym katalogu repo"; exit 1; }
           rm -rf work; mkdir work
-          if [ -n "$Z" ]; then
-            echo "Archiwum: $Z"
-            case "$Z" in *.zip) unzip -q "$Z" -d work ;; *) tar -xf "$Z" -C work ;; esac
-            SRC=work
-          else
-            echo "Brak archiwum, buduję projekt z repo"
-            SRC=.
-          fi
-          for i in 1 2 3; do
-            S=$(find "$SRC" -maxdepth 8 \( -name settings.gradle -o -name settings.gradle.kts \) | head -1)
-            [ -n "$S" ] && break
-            # może to archiwum w archiwum: rozpakuj to, co jest w środku
-            find "$SRC" -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar.bz2' \) | while read -r a; do
-              d=$(dirname "$a"); case "$a" in *.zip) unzip -q -o "$a" -d "$d" ;; *) tar -xf "$a" -C "$d" ;; esac; rm -f "$a"
-            done
-          done
-          if [ -z "$S" ]; then
-            echo "::error::Nie znaleziono settings.gradle(.kts). Zawartość paczki:"
-            find "$SRC" -maxdepth 4 | head -60
-            exit 1
-          fi
+          unzip -q "$Z" -d work
+          S=$(find work -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) | head -1)
+          [ -z "$S" ] && { echo "::error::Nie znaleziono settings.gradle.kts"; find work -maxdepth 3; exit 1; }
           echo "dir=$(dirname "$S")" >> "$GITHUB_OUTPUT"
           echo "zip=$Z" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
 
-      # SDK jest już na runnerze; setup-android@v3 wywala się na pakiecie 'tools' (błąd z logów)
       - name: Android SDK
         run: |
           SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
@@ -61,18 +40,19 @@ jobs:
 
       - name: Build APK
         working-directory: ${{ steps.src.outputs.dir }}
-        run: |
-          if [ -f gradlew ]; then chmod +x gradlew && ./gradlew --no-daemon assembleDebug
-          else gradle --no-daemon assembleDebug; fi
+        run: gradle --no-daemon --stacktrace assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
-          name: APK
-          path: '**/build/outputs/apk/debug/*.apk'
+          name: GlassIsland-APK
+          path: work/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
 
-      - name: Wydanie z APK do pobrania
+      - name: Wydanie
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" $(find . -path '*/outputs/apk/debug/*.apk') \
-            --title "APK #${{ github.run_number }}" --notes "Zbudowano z: ${{ steps.src.outputs.zip }}"
+          gh release create "build-${{ github.run_number }}" \
+            $(find work -path '*/outputs/apk/debug/*.apk') \
+            --title "Glass Island APK #${{ github.run_number }}" \
+            --notes "Zbudowano z: ${{ steps.src.outputs.zip }}"
