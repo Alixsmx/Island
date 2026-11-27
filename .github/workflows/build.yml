@@ -34,8 +34,8 @@ jobs:
             S=$(find "$SRC" -maxdepth 8 \( -name settings.gradle -o -name settings.gradle.kts \) | head -1)
             [ -n "$S" ] && break
             # może to archiwum w archiwum: rozpakuj to, co jest w środku
-            find "$SRC" -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar.bz2' \) | while read -r in; do
-              d=$(dirname "$in"); case "$in" in *.zip) unzip -q -o "$in" -d "$d" ;; *) tar -xf "$in" -C "$d" ;; esac; rm -f "$in"
+            find "$SRC" -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar.bz2' \) | while read -r a; do
+              d=$(dirname "$a"); case "$a" in *.zip) unzip -q -o "$a" -d "$d" ;; *) tar -xf "$a" -C "$d" ;; esac; rm -f "$a"
             done
           done
           if [ -z "$S" ]; then
@@ -49,7 +49,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
 
-      - uses: android-actions/setup-android@v3
+      # SDK jest już na runnerze; setup-android@v3 wywala się na pakiecie 'tools' (błąd z logów)
+      - name: Android SDK
+        run: |
+          SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SM" --licenses >/dev/null || true
+          "$SM" "platforms;android-35" "build-tools;35.0.0" >/dev/null
 
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.10.2 }
