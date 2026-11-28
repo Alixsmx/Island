@@ -26,13 +26,21 @@ jobs:
           echo "dir=$(dirname "$S")" >> "$GITHUB_OUTPUT"
           echo "zip=$Z" >> "$GITHUB_OUTPUT"
 
+      - name: Napraw brakujący import drawOutline
+        run: |
+          F=$(find work -name Glass.kt | head -1)
+          if [ -n "$F" ] && ! grep -q '^import androidx.compose.ui.graphics.drawOutline$' "$F"; then
+            sed -i 's/^import androidx.compose.ui.graphics.graphicsLayer$/import androidx.compose.ui.graphics.drawOutline\nimport androidx.compose.ui.graphics.graphicsLayer/' "$F"
+            echo "Dodano import drawOutline w $F"
+          fi
+
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
 
       - name: Android SDK
         run: |
           SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
-          yes | "$SM" --licenses >/dev/null || true
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
           "$SM" "platforms;android-35" "build-tools;35.0.0" >/dev/null
 
       - uses: gradle/actions/setup-gradle@v4
