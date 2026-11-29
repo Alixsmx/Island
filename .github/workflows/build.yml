@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,12 +26,16 @@ jobs:
           unzip -q "$Z" -d work
           S=$(find work -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) | head -1)
           [ -z "$S" ] && { echo "::error::Nie znaleziono settings.gradle.kts"; find work -maxdepth 3; exit 1; }
-          echo "dir=$(dirname "$S")" >> "$GITHUB_OUTPUT"
+          D=$(dirname "$S")
+          V=$(grep -m1 versionName "$D/app/build.gradle.kts" | sed 's/.*"\(.*\)".*/\1/')
+          echo "dir=$D" >> "$GITHUB_OUTPUT"
           echo "zip=$Z" >> "$GITHUB_OUTPUT"
+          echo "ver=${V:-?}" >> "$GITHUB_OUTPUT"
+          echo "Archiwum: $Z, wersja: $V"
 
       - name: Napraw brakujący import drawOutline
         run: |
-          F=$(find work -name Glass.kt | head -1)
+          F=$(find work -name Glass.kt -path '*pl/glassisland*' | head -1)
           if [ -n "$F" ] && ! grep -q '^import androidx.compose.ui.graphics.drawOutline$' "$F"; then
             sed -i 's/^import androidx.compose.ui.graphics.graphicsLayer$/import androidx.compose.ui.graphics.drawOutline\nimport androidx.compose.ui.graphics.graphicsLayer/' "$F"
             echo "Dodano import drawOutline w $F"
@@ -48,11 +55,11 @@ jobs:
 
       - name: Build APK
         working-directory: ${{ steps.src.outputs.dir }}
-        run: gradle --no-daemon --stacktrace assembleDebug
+        run: gradle --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GlassIsland-APK
+          name: GlassIsland-${{ steps.src.outputs.ver }}-APK
           path: work/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
@@ -60,7 +67,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" \
+          gh release create "v${{ steps.src.outputs.ver }}-build-${{ github.run_number }}" \
             $(find work -path '*/outputs/apk/debug/*.apk') \
-            --title "Glass Island APK #${{ github.run_number }}" \
+            --title "Glass Island ${{ steps.src.outputs.ver }} (#${{ github.run_number }})" \
             --notes "Zbudowano z: ${{ steps.src.outputs.zip }}"
