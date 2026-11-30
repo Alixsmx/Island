@@ -1,13 +1,12 @@
 name: Build APK
+
 on:
-  push:
-    paths: ['*.zip', '.github/workflows/build.yml']
   workflow_dispatch:
+  push:
+
 permissions:
-  contents: write
-concurrency:
-  group: build
-  cancel-in-progress: true
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,59 +14,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rozpakuj ZIP
-        id: src
-        run: |
-          shopt -s nullglob
-          f=(*.zip)
-          Z=$(printf '%s\n' "${f[@]}" | sort -V | tail -1)
-          [ -z "$Z" ] && { echo "::error::Brak pliku .zip w głównym katalogu repo"; exit 1; }
-          rm -rf work; mkdir work
-          unzip -q "$Z" -d work
-          S=$(find work -maxdepth 4 \( -name settings.gradle.kts -o -name settings.gradle \) | head -1)
-          [ -z "$S" ] && { echo "::error::Nie znaleziono settings.gradle.kts"; find work -maxdepth 3; exit 1; }
-          D=$(dirname "$S")
-          V=$(grep -m1 versionName "$D/app/build.gradle.kts" | sed 's/.*"\(.*\)".*/\1/')
-          echo "dir=$D" >> "$GITHUB_OUTPUT"
-          echo "zip=$Z" >> "$GITHUB_OUTPUT"
-          echo "ver=${V:-?}" >> "$GITHUB_OUTPUT"
-          echo "Archiwum: $Z, wersja: $V"
-
-      - name: Napraw brakujący import drawOutline
-        run: |
-          F=$(find work -name Glass.kt -path '*pl/glassisland*' | head -1)
-          if [ -n "$F" ] && ! grep -q '^import androidx.compose.ui.graphics.drawOutline$' "$F"; then
-            sed -i 's/^import androidx.compose.ui.graphics.graphicsLayer$/import androidx.compose.ui.graphics.drawOutline\nimport androidx.compose.ui.graphics.graphicsLayer/' "$F"
-            echo "Dodano import drawOutline w $F"
-          fi
-
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with:
+          distribution: temurin
+          java-version: "17"
 
-      - name: Android SDK
+      - uses: android-actions/setup-android@v3
+
+      - name: Unpack and find project
+        id: p
         run: |
-          SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
-          yes | "$SM" --licenses >/dev/null 2>&1 || true
-          "$SM" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          z=$(find . -maxdepth 2 -iname "*.zip" -not -path "./.git/*" | head -n 1)
+          if [ -n "$z" ]; then
+            echo "Rozpakowuję: $z"
+            mkdir -p /tmp/src
+            unzip -q "$z" -d /tmp/src
+            root=/tmp/src
+          else
+            root=.
+          fi
+          f=$(find "$root" -name settings.gradle.kts -not -path "*/build/*" | head -n 1)
+          [ -n "$f" ] || { echo "Nie znaleziono projektu (settings.gradle.kts)"; exit 1; }
+          echo "dir=$(dirname "$f")" >> "$GITHUB_OUTPUT"
 
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.10.2 }
+        with:
+          gradle-version: "8.14.3"
 
-      - name: Build APK
-        working-directory: ${{ steps.src.outputs.dir }}
-        run: gradle --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g assembleDebug
+      - name: Build debug APK
+        working-directory: ${{ steps.p.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GlassIsland-${{ steps.src.outputs.ver }}-APK
-          path: work/**/build/outputs/apk/debug/*.apk
+          name: AlixIsland-debug
+          path: ${{ steps.p.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Wydanie
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v${{ steps.src.outputs.ver }}-build-${{ github.run_number }}" \
-            $(find work -path '*/outputs/apk/debug/*.apk') \
-            --title "Glass Island ${{ steps.src.outputs.ver }} (#${{ github.run_number }})" \
-            --notes "Zbudowano z: ${{ steps.src.outputs.zip }}"
