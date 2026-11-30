@@ -1,0 +1,21 @@
+name: Create signing key
+
+on:
+  workflow_dispatch:
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate key
+        run: |
+          pass=$(openssl rand -hex 16)
+          keytool -genkeypair -storetype PKCS12 -keystore alix.p12 -alias alix -keyalg RSA -keysize 2048 -validity 36500 -storepass "$pass" -keypass "$pass" -dname "CN=Alix Island"
+          base64 -w0 alix.p12 > KEYSTORE_BASE64.txt
+          echo -n "$pass" > KEYSTORE_PASSWORD.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alix-key
+          path: |
+            KEYSTORE_BASE64.txt
+            KEYSTORE_PASSWORD.txt
